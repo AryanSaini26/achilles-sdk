@@ -1,0 +1,83 @@
+name: verify-shard-handoff
+on:
+  push:
+    branches: [verify-shard-handoff]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: false
+      - name: regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --check HEAD~2 HEAD~1
+          git restore --source=HEAD~2 pkg/fsm/internal/reconciler.go
+          if go test -v -race ./pkg/fsm/internal -run '^TestReconcileDropsGaugesAfterShardHandoff$' | tee /tmp/base; then exit 1; fi
+          grep -- '--- FAIL: TestReconcileDropsGaugesAfterShardHandoff' /tmp/base
+          git restore pkg/fsm/internal/reconciler.go
+          go test -race ./pkg/fsm/internal -run '^TestReconcileDropsGaugesAfterShardHandoff$' -count=50
+          go test -race ./pkg/fsm/internal ./pkg/fsm/metrics ./pkg/shard
+  pinned:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: false
+      - name: pinned
+        shell: bash
+        run: |
+          make test
+  compat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: false
+      - name: compat
+        shell: bash
+        run: |
+          go get sigs.k8s.io/controller-runtime@v0.22.5
+          go mod tidy
+          make test
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: false
+      - name: lint
+        shell: bash
+        run: |
+          make generate
+          git diff --exit-code
+          make lint
+          git diff --exit-code
