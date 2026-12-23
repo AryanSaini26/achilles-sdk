@@ -1,0 +1,49 @@
+name: Verify shard reconciliation
+on:
+  push:
+    branches: [verify-reconcile-the-shard-checked-snapshot]
+permissions:
+  contents: read
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [regression, pinned, compat, lint]
+    name: ${{ matrix.task }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.x'
+      - name: regression
+        if: matrix.task == 'regression'
+        run: |
+          git diff --check 5872a8ca46071ba988a99e0762585c49517fd9e5 HEAD -- pkg
+          git restore --source=5872a8ca46071ba988a99e0762585c49517fd9e5 -- pkg/fsm/internal/reconciler.go
+          if go test -race ./pkg/fsm/internal -run '^TestReconcileSkipsReplacementOnAnotherShard$' -v > /tmp/before 2>&1; then cat /tmp/before; exit 1; fi
+          tail -45 /tmp/before
+          grep -F -- '--- FAIL: TestReconcileSkipsReplacementOnAnotherShard' /tmp/before
+          git restore --source=HEAD -- pkg/fsm/internal/reconciler.go
+          go test -race ./pkg/fsm/internal -run '^TestReconcileSkipsReplacementOnAnotherShard$' -count=50
+          go test -race ./pkg/fsm/internal ./pkg/fsm/metrics ./pkg/shard
+      - name: pinned
+        if: matrix.task == 'pinned'
+        run: make test
+      - name: compat
+        if: matrix.task == 'compat'
+        run: |
+          go get sigs.k8s.io/controller-runtime@v0.22.5
+          go mod tidy
+          make test
+      - name: lint
+        if: matrix.task == 'lint'
+        run: |
+          make generate
+          git diff --exit-code
+          make lint
+          git diff --exit-code
